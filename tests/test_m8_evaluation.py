@@ -375,8 +375,69 @@ class SensitivityAndResourceTests(unittest.TestCase):
         record = build_reproducibility_record(config, wall_clock_ms=12.5, peak_rss_bytes=rss)
         self.assertEqual(record["evaluation_id"], "test_eval")
         self.assertEqual(record["random_seed"], 42)
-        self.assertTrue(record["zero_egress_verified"])
+        self.assertEqual(record["network_egress"], "forbidden")
+        self.assertIsNone(record["zero_egress_verified"])
+        self.assertFalse(record["network_telemetry"]["whole_run_telemetry_available"])
+        self.assertEqual(record["network_telemetry"]["zero_egress_status"], "telemetry_unavailable")
+        self.assertEqual(
+            record["network_telemetry"]["socket_test_scope"],
+            "harness_construction_and_input_loading_only",
+        )
+        self.assertFalse(record["network_telemetry"]["socket_test_covers_whole_run"])
         self.assertIn("frozen_commits", record)
+
+        no_outcome_record = build_reproducibility_record(
+            config,
+            wall_clock_ms=12.5,
+            peak_rss_bytes=rss,
+            whole_run_telemetry_available=True,
+            whole_run_zero_egress_observed=None,
+        )
+        self.assertIsNone(no_outcome_record["zero_egress_verified"])
+        self.assertTrue(no_outcome_record["network_telemetry"]["whole_run_telemetry_available"])
+        self.assertEqual(
+            no_outcome_record["network_telemetry"]["zero_egress_status"],
+            "telemetry_available_no_outcome",
+        )
+
+        verified_record = build_reproducibility_record(
+            config,
+            wall_clock_ms=12.5,
+            peak_rss_bytes=rss,
+            whole_run_telemetry_available=True,
+            whole_run_zero_egress_observed=True,
+        )
+        self.assertIs(verified_record["zero_egress_verified"], True)
+        self.assertTrue(verified_record["network_telemetry"]["whole_run_telemetry_available"])
+        self.assertEqual(verified_record["network_telemetry"]["zero_egress_status"], "verified_zero_egress")
+
+        egress_record = build_reproducibility_record(
+            config,
+            wall_clock_ms=12.5,
+            peak_rss_bytes=rss,
+            whole_run_telemetry_available=True,
+            whole_run_zero_egress_observed=False,
+        )
+        self.assertIs(egress_record["zero_egress_verified"], False)
+        self.assertEqual(egress_record["network_telemetry"]["zero_egress_status"], "egress_observed")
+
+        with self.assertRaises(ValueError):
+            build_reproducibility_record(
+                config,
+                wall_clock_ms=12.5,
+                peak_rss_bytes=rss,
+                whole_run_telemetry_available=False,
+                whole_run_zero_egress_observed=True,
+            )
+
+        with self.assertRaises(ValueError):
+            build_reproducibility_record(
+                config,
+                wall_clock_ms=12.5,
+                peak_rss_bytes=rss,
+                whole_run_telemetry_available=False,
+                whole_run_zero_egress_observed=False,
+            )
 
 
 if __name__ == "__main__":
