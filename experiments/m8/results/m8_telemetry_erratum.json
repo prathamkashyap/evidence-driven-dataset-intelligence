@@ -1,0 +1,24 @@
+{
+  "erratum_id": "m8-telemetry-001",
+  "applies_to": "experiments/m8/results/m8_summary.json",
+  "frozen_artifact_sha256": "ce246572089a6cefd4955a88733859020baa87ece13829bf3713553625ece3d3",
+  "frozen_field": "reproducibility.zero_egress_verified",
+  "frozen_value": true,
+  "historical_origin": "The frozen M8 summary was generated before the Stage B2/B3 telemetry fix, when src/dataset_intelligence/evaluation/resources.py unconditionally assigned zero_egress_verified=True in build_reproducibility_record().",
+  "interpretation_warning": "The frozen value true cannot be interpreted as empirical proof of zero whole-run network egress. Whole-run network telemetry was not collected during the historical M8 run.",
+  "socket_blocking_test_scope": "In tests/test_m8_evaluation.py, socket.socket.connect is patched only around EvaluationHarness construction and load_inputs(), verifying offline input loading rather than whole-process or whole-run network activity.",
+  "current_representation": {
+    "type": "bool | None",
+    "value_when_telemetry_unavailable": null,
+    "companion_field": "network_telemetry",
+    "summary": "The current implementation in src/dataset_intelligence/evaluation/resources.py uses nullable zero_egress_verified (None when whole-run telemetry is unavailable) alongside network_telemetry."
+  },
+  "policy_vs_outcome_distinction": "configs/m8_evaluation.json configures an offline local-input execution policy. A configured offline policy is a design/configuration constraint and is distinct from a measured whole-run zero-egress outcome.",
+  "authoritative_files": [
+    "src/dataset_intelligence/evaluation/resources.py",
+    "tests/test_m8_evaluation.py",
+    "docs/PHASE1_REPORTING_CORRECTIONS.md",
+    "paper/final_submission/main.pdf",
+    "site/data/research.json"
+  ]
+}
