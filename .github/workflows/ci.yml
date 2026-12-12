@@ -36,7 +36,7 @@ jobs:
         run: python3 scripts/run_m8_benchmark.py --check-only
 
   public-manuscript:
-    name: Build public 10-page manuscript
+    name: Build public 15-page manuscript
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -51,12 +51,14 @@ jobs:
           set -euo pipefail
           build_dir="$(mktemp -d "${RUNNER_TEMP}/public-paper-build.XXXXXX")"
           echo "BUILD_DIR=${build_dir}" >> "${GITHUB_ENV}"
+          mkdir -p "${build_dir}/final_submission" "${build_dir}/figures/pdf"
           cp paper/final_submission/main.tex \
             paper/final_submission/references.bib \
             paper/final_submission/IEEEtran.cls \
             paper/final_submission/IEEEtran.bst \
             paper/final_submission/build.sh \
-            "${build_dir}/"
+            "${build_dir}/final_submission/"
+          cp paper/figures/pdf/*.pdf "${build_dir}/figures/pdf/"
 
       - name: Build and validate with pinned TeX Live 2024
         shell: bash
@@ -64,7 +66,7 @@ jobs:
           set -euo pipefail
           docker run --rm --network none \
             --volume "${BUILD_DIR}:/work" \
-            --workdir /work \
+            --workdir /work/final_submission \
             texlive/texlive@sha256:fb0fed9b911b4836314f8041d27d7ff75dd1544d12ee359a2a91f765609c072d \
             sh -c '
               set -eu
@@ -73,6 +75,6 @@ jobs:
                 echo "Undefined references/citations or missing LaTeX assets found."
                 exit 1
               fi
-              grep -Fq "Output written on main.pdf (10 pages," main.log
-              echo "Public baseline manuscript compiled successfully: 10 pages."
+              grep -Fq "Output written on main.pdf (15 pages," main.log
+              echo "Public revised manuscript compiled successfully: 15 pages."
             '

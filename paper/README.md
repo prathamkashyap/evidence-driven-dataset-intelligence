@@ -2,7 +2,7 @@
 
 ## Approved submission
 
-The approved manuscript package is exclusively in [`final_submission/`](final_submission/). Its `main.pdf` is the approved ten-page paper, accompanied by its LaTeX source, bibliography, local IEEEtran files, build script, and merge record.
+The approved manuscript package is exclusively in [`final_submission/`](final_submission/). Its `main.pdf` is the validated 15-page revised paper, accompanied by its LaTeX source, bibliography, local IEEEtran files, build script, figure PDFs in [`figures/pdf/`](figures/pdf/), and merge record.
 
 ## Historical source and evidence
 
