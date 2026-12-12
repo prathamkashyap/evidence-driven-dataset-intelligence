@@ -1,6 +1,6 @@
 # Approved final-submission package
 
-This directory contains the six-author-approved final manuscript, committed on `main` in commit `60d24f595c07af945ffae21f0619f27f52e16d52`. The approved artifact is [`main.pdf`](main.pdf), a 10-page Letter-format paper. [`source_to_final_merge.md`](source_to_final_merge.md) records the manuscript's synthesis and provenance.
+This directory contains the validated 15-page revised publication manuscript (Stage B3), updated from the earlier 10-page submission committed on `main` in commit `60d24f595c07af945ffae21f0619f27f52e16d52`. The publication artifact is [`main.pdf`](main.pdf), a 15-page Letter-format paper with vector figures from [`../figures/pdf/`](../figures/pdf/). [`source_to_final_merge.md`](source_to_final_merge.md) records the earlier synthesis provenance.
 
 ## Package contents
 

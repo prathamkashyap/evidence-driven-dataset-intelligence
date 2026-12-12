@@ -6,8 +6,6 @@
 \usepackage{float}
 \usepackage{booktabs}
 \usepackage{tabularx}
-\usepackage{tikz}
-\usepackage{pgfplots}
 \usepackage{cite}
 \usepackage{placeins}
 \usepackage{algorithm}
@@ -18,8 +16,7 @@
   pdftitle={Evidence-Driven Dataset Recommendation under Local Resource Constraints},
   pdfauthor={Pratham Kashyap; Anvesha Rastogi; Harsh Gupta; Harsh Dhoriyani; Priyanshu Ranjan; Shrish}
 }
-\usetikzlibrary{arrows.meta,positioning}
-\pgfplotsset{compat=1.18}
+\setlength{\dblfloatsep}{8pt plus 2pt minus 2pt}
 
 \title{Evidence-Driven Dataset Recommendation under Local Resource Constraints}
 
@@ -36,11 +33,13 @@
   Bhopal-Indore Highway, Kothrikalan, Sehore 466114, Madhya Pradesh, India}
 }
 
+\setlength{\dblfloatsep}{4pt}
+\setlength{\dbltextfloatsep}{4pt}
 \begin{document}
 \maketitle
 
 \begin{abstract}
-Dataset selection requires more than retrieving descriptions related to a task: compatibility, provenance, bounded content observations, and unresolved claims all affect suitability. We present an implemented local-first pipeline that combines source-attributed evidence states, hard compatibility gates before soft scoring, bounded sample inspection, and traceable set-level selection. On a frozen offline benchmark of 24 datasets and eight structured tasks (192 task--dataset evaluations, target set size $k=3$), mean utility rose from 0.4414 for hybrid reciprocal-rank fusion to 0.8189 after modality hard-gating, then remained at 0.8588 from utility-only ranking through the full system. A separate diversity-weight sweep increased mean diversity from 0.5000 to 0.6111 while mean utility decreased by 0.0089. The M8 path used 33.11 MiB peak memory and 327.49 ms with verified zero network egress. These are bounded observations, not evidence of web-scale effectiveness, independent recommendation quality, or downstream model gains. A three-participant card pilot is descriptive only.
+Selecting a machine-learning dataset involves verifying modality, licensing, access, and content quality beyond textual search relevance. We present an implemented local-first prototype that combines source-attributed evidence states, three hard compatibility gates, bounded sample fingerprinting, fixed-heuristic task utility, and family-aware greedy set selection. On a frozen 24-record, eight-task benchmark (192 pairs), macro mean selected heuristic utility changed from 0.441350 under reciprocal-rank fusion of BM25 and a 64-bin test-vector encoder to 0.818950 after hard compatibility gates, and reached 0.858825 under utility-only ranking through the full selector. These internally defined values reflect fixed corpora and project-authored heuristics rather than independent relevance judgments or downstream model gains. The M8 evaluation harness ran in 327.49 ms with 33.11 MiB process-lifetime peak RSS, without whole-run network telemetry or a recorded historical \texttt{PYTHONHASHSEED}, and an exploratory three-participant card pilot provides descriptive ratings only.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -48,38 +47,70 @@ Dataset recommendation, provenance, evidence representation, task-specific utili
 \end{IEEEkeywords}
 
 \section{Introduction}
-Choosing a dataset shapes what a machine-learning task can measure and which populations, conditions, and labels it represents. Dataset search services help users discover candidates across distributed repositories~\cite{noy2019googledatasetsearch}. A textually relevant result, however, does not establish that its modality, target, access conditions, sample contents, or provenance meet a task's requirements. Repository metadata are claims that can be absent or inconsistent, and unrestricted content inspection or dense indexes may exceed a local resource budget.
+Selecting a dataset determines which populations, conditions, and target labels a machine-learning experiment actually measures. While dataset search engines locate candidates across distributed repositories~\cite{noy2019googledatasetsearch}, textual match alone does not confirm compatible modalities, permissible licensing, unauthenticated access, or clean sample structure. Publisher metadata frequently contain missing or conflicting fields, and loading full datasets or large dense indexes can exceed local memory and latency budgets (scoped in M0 to a 128 MiB process ceiling and a 20,000 ms cold per-task budget).
 
-This paper studies the integration and measured behavior of an evidence-aware recommendation pipeline. It consumes structured task specifications, retains source attribution, separates observation from cross-source resolution, inspects bounded samples, rejects confirmed incompatibilities before ranking, estimates task utility with fixed heuristics, and emits traceable recommendation cards. The M8 evaluation uses a frozen local candidate corpus and records zero network egress; the term \emph{local-first} refers to this execution path, not to a guarantee about every optional component.
+This paper characterizes an implemented local-first pipeline designed around those constraints. Rather than parsing free-form natural language or learning ranking weights, the system ingests structured task specifications, records source-attributed provenance separately from canonical ranking fields, separates five observation states from four resolution states, inspects bounded samples (at most 32 records and 64 MiB), enforces three hard compatibility gates before soft scoring, and emits traceable recommendation cards. M8 was configured for offline execution on frozen local artifacts, with socket-blocking tested only around harness construction and input loading rather than whole-run network isolation.
 
-\textbf{Research question.} How can a local-first pipeline combine hard task compatibility, source-attributed evidence states, bounded content observations, and set-level selection under an explicit resource envelope, and what measurable behavior does that integration exhibit on fixed development and offline corpora?
+\textbf{Research question.} How can a local-first recommendation pipeline integrate explicit evidence states, hard task-compatibility gates, bounded sample inspection, and family-aware set selection under explicit resource limits, and what behavior does that integration exhibit across fixed development and offline benchmarks?
 
-The contribution is an evaluated system integration organized around three choices: (1) source-attributed evidence with explicit unknown, failed, unsupported, and conflicting states; (2) hard compatibility constraints before soft ranking; and (3) bounded, traceable recommendation-set selection whose diversity behavior is measured separately from utility. This is not a learned ranking algorithm. The utility components and ranking weights are fixed heuristics, and the set selector carries no formal submodularity or approximation guarantee.
+Our integration centers on three concrete engineering choices: (1) a two-layer evidence model that keeps failed or unsupported operations separate from observed dataset properties; (2) pre-ranking exclusion via three implemented hard gates (modality incompatibility, prohibited-license claims, and credential-gated Kaggle access), leaving hardware and freshness as design boundaries rather than hard gates; and (3) a bounded greedy set selector with fixed baseline heuristic weights ($0.35, 0.35, 0.15, 0.15, -0.15$) and no formal submodularity guarantee.
 
-The evidence has different scopes. M2 is a small retrieval component comparison; M3--M7 are development-corpus studies; M8 is a frozen offline benchmark of 24 records and eight tasks. Reference labels were authored for this project before M8 evaluation and without access to its scores. They are not independent ground truth. The paper therefore reports system behavior on these specified corpora rather than general catalog performance.
+The empirical record spans distinct scopes: M2 benchmarks BM25, \texttt{all-MiniLM-L6-v2}, and RRF on ten development records; M3--M7 evaluate evidence resolution, bounded fingerprinting, rubric utility, exploration, and selection on the development corpus; and M8 evaluates 24 frozen records across eight tasks. Reference labels were authored within the project prior to M8 execution without access to its scores, and do not constitute independent ground truth. Accordingly, this paper reports subsystem behavior on fixed corpora rather than general catalog performance.
 
 \section{Related Work}
-\subsection{Discovery and task-conditioned recommendation}
-Google Dataset Search supports discovery over publisher-provided descriptions~\cite{noy2019googledatasetsearch}. DataFinder studies dataset recommendation from natural-language research descriptions and provides an expert-annotated query set for retrieval evaluation~\cite{viswanathan2023datafinder}. These approaches motivate candidate discovery, while this work treats retrieval rank as one input to suitability assessment rather than as a compatibility decision.
+\subsection{Dataset discovery and documentation}
+Dataset search research separates locating candidate repositories from assessing whether a dataset fits a downstream task~\cite{chapman2020datasetsearch}. Google Dataset Search indexes publisher-authored structured metadata across the Web~\cite{noy2019googledatasetsearch}, whereas DataFinder retrieves datasets from natural-language research descriptions using expert-annotated queries~\cite{viswanathan2023datafinder} and DatasetResearch benchmarks agentic discovery from data demands~\cite{li2025datasetresearch}. Those systems target open discovery over broad catalogs; our M8 benchmark instead evaluates compatibility gating, evidence tracking, and set selection over a fixed 24-record candidate pool and structured task specifications, with no head-to-head comparison reported.
 
-DatasetResearch studies agent-based discovery and synthesis from real-world data demands, reporting a benchmark of 208 demands and a 22\% score for advanced deep-research systems on its challenging \emph{DatasetResearch-pro} subset~\cite{li2025datasetresearch}. Its demand-driven agent setting differs from this paper's fixed-corpus, evidence-ledger pipeline; the results are not a head-to-head comparison.
+Structured documentation frameworks motivate how our ledger separates metadata claims from verified properties. Croissant defines a machine-readable schema for ML-ready dataset metadata~\cite{akhtar2024croissant}, while Datasheets~\cite{gebru2021datasheets}, Data Cards~\cite{pushkarna2022datacards}, Dataset Nutrition Labels~\cite{holland2018nutrition}, and Data Statements~\cite{bender2018datastatements} capture creation context, intended scope, and curation diagnostics. Accountability practices~\cite{hutchinson2021accountability} and studies of data cascades~\cite{sambasivan2021datacascades} highlight how undocumented upstream assumptions propagate errors, while FAIR~\cite{wilkinson2016fair} and the W3C PROV ontology~\cite{w3c2013provo} (which models provenance graphs linking data artifacts, processing activities, and responsible agents) inform provenance tracking without implying formal standards conformance in our prototype. Large-scale licensing audits by the Data Provenance Initiative~\cite{longpre2024dataprovenance} show frequent omissions and contradictions in repository license fields; accordingly, our pipeline treats license strings as source-attributed claims rather than legal clearance.
 
-\subsection{Metadata, provenance, and data quality}
-Croissant provides a machine-readable representation for dataset metadata~\cite{akhtar2024croissant}, while Data Cards support human-oriented documentation~\cite{pushkarna2022datacards}. Neither the presence of structured metadata nor documentation makes each value an independently verified observation. The Data Provenance Initiative reports widespread omissions and miscategorization in dataset licensing and attribution records~\cite{longpre2024dataprovenance}. That audit motivates retaining source and uncertainty; it does not establish the correctness or incorrectness of an individual license record in our corpus. License metadata in this system remains a claim, not legal advice.
+\subsection{Retrieval, set selection and evaluation}
+For candidate ordering in M2, lexical scoring relies on BM25's saturated term-frequency and length-normalized weighting~\cite{robertson2009bm25}, combined with dense rankings via reciprocal-rank fusion (RRF)~\cite{cormack2009rrf}. Dense representations build on Sentence-BERT~\cite{reimers2019sentencebert} and MiniLM attention distillation~\cite{wang2020minilm}; specifically, M2 loads the Hugging Face \texttt{all-MiniLM-L6-v2} checkpoint~\cite{sentenceTransformersMiniLML6V2}, whose cited model-card revision identifies the model family rather than pinning the exact historical weights resolved during M2. For set selection, Maximal Marginal Relevance (MMR) balances relevance against redundancy~\cite{carbonell1998mmr} and GIST formalizes max-min diversification with submodular utility~\cite{fahrbach2025gist}, whereas our family-aware greedy selector uses a project-authored attribute-distance heuristic with no submodularity guarantee.
 
-DataPerf evaluates data-centric methods across tasks such as data selection and debugging~\cite{mazumder2023dataperf}; Confident Learning studies potential label errors using model predictions~\cite{northcutt2021confident}. Our bounded sample diagnostics do not train downstream probes or reproduce those methods. Likewise, GIST provides a formal treatment of max-min diversification with submodular utility~\cite{fahrbach2025gist}; our selector is a simpler deterministic family-aware heuristic and makes no corresponding guarantee.
+DataPerf evaluates data selection through downstream model benchmarks~\cite{mazumder2023dataperf}, Confident Learning estimates label errors from out-of-sample probabilities~\cite{northcutt2021confident}, and production data validation checks full pipelines against schema invariants~\cite{breck2019datavalidation}. Our prototype instead computes bounded sample fingerprints and internal heuristic utility without downstream retraining or Cleanlab-style label cleaning. On evaluation metrics, normalized discounted cumulative gain~\cite{jarvelin2002cumulated} requires predicted-order ranking (which historical M5 omitted, as detailed in Section~\ref{sec:methodology}), while Brier scores~\cite{brier1950verification} and calibration error~\cite{guo2017calibration} serve here only as internal rubric-consistency checks rather than calibrated probabilities. Reproducibility reporting~\cite{pineau2021reproducibility} and statistical power analyses~\cite{card2020power} underscore why our small $N=3$ pilot and unpinned hash seeds are reported with explicit boundaries. Table~\ref{tab:related} summarizes these scope differences without implying comparative performance.
 
-\section{System and Method}
+\begin{table*}[!t]
+\caption{Related work by objective and mechanism; no direct comparative performance is implied}
+\label{tab:related}
+\centering\footnotesize
+\begin{tabularx}{\textwidth}{p{1.08in}p{1.25in}p{1.16in}X}
+\toprule
+Work & Input / objective & Mechanism / output & Relation and boundary\\
+\midrule
+Dataset Search~\cite{noy2019googledatasetsearch} & Published metadata / discovery & Metadata indexing & Broad catalog indexing; no task-compatibility gates or bounded sampling.\\
+DataFinder; DatasetResearch~\cite{viswanathan2023datafinder,li2025datasetresearch} & Natural-language descriptions / discovery & Retrieval or agent synthesis & Open discovery over queries; different inputs and no shared benchmark.\\
+Croissant; Datasheets; Data Cards~\cite{akhtar2024croissant,gebru2021datasheets,pushkarna2022datacards} & Dataset descriptions / documentation & Structured or human-oriented records & Documentation standards informing provenance; not competing rankers.\\
+DataPerf~\cite{mazumder2023dataperf} & Data-centric tasks / evaluation & Downstream task benchmarks & Measures downstream model impact; our utility is an internal heuristic.\\
+MMR; GIST~\cite{carbonell1998mmr,fahrbach2025gist} & Candidate sets / diverse selection & Relevance--redundancy trade-off or formal optimization & Related diversification goals; our greedy selector lacks formal guarantees.\\
+This work & Structured task and supplied candidate pool / local assessment & Three hard gates, heuristic scoring, bounded fingerprints and cards & Fixed-pool characterization; independent relevance remains unmeasured.\\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\section{System Design}
+Figure~\ref{fig:pipeline} previews the stages evaluated in this paper. The M8 path begins from its frozen candidate pool rather than performing live retrieval.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.95\textwidth]{../figures/pdf/fig01_pipeline.pdf}
+\caption{Implemented recommendation pipeline from task specification and candidate pool through canonical records, evidence, bounded inspection, gates, scoring, set selection, and traceable cards. M8 supplies its frozen candidate pool directly; retrieval was evaluated separately and is not measured as live M8 recall.}
+\label{fig:pipeline}
+\end{figure*}
+
 \subsection{Task, evidence, and bounded inspection}
-A structured task specification records task type, modality, domain, target and input needs, scale, governance and access constraints, and unresolved requirements. Free-form language parsing is outside the implemented interface. Canonical dataset records retain source-specific provenance separately from fields exposed to ranking.
+The implemented pipeline accepts structured task specifications covering task type, modality, domain, target and input requirements, scale, governance and access constraints, and unresolved fields; free-form natural-language parsing is deferred. Canonical dataset records store source-specific adapter fields separately under provenance so raw platform schemas never enter ranking features directly.
 
-Each evidence entry describes a source-attributed claim or observation, including source field, procedure, timestamp, and (when relevant) sample scope. Its observation state is one of \texttt{observed}, \texttt{single\_source\_claim}, \texttt{unsupported}, \texttt{failed}, or \texttt{unknown}. A separate resolution state describes agreement across entries: \texttt{unresolved}, \texttt{corroborated}, \texttt{conflicting}, or \texttt{unknown}. These categorical states are not confidence values. Fingerprinting is bounded to at most 32 records and 64 MiB per dataset; a sample-level observation is not generalized to the full dataset.
+Each evidence entry records a source-attributed claim or measurement together with its source field, extraction procedure, timestamp, and sample scope when applicable. Rather than collapsing missingness and disagreement into a single confidence score, the ledger separates two categorical layers (\texttt{statuses.py}): five observation states (\texttt{observed}, \texttt{single\_source\_claim}, \texttt{unsupported}, \texttt{failed}, and \texttt{unknown}) and four resolution states (\texttt{unresolved}, \texttt{corroborated}, \texttt{conflicting}, and \texttt{unknown}). Bounded fingerprinting inspects at most 32 records and 64 MiB per dataset, and sample-level observations are never generalized to the full dataset.
 
-The two state layers answer different questions. The observation state describes one evidence entry: a direct sample observation is distinct from a publisher claim, a missing field, an unsupported route, or a failed request. The resolution state describes relationships among entries about the same claim. If two sources disagree, the system preserves that conflict instead of choosing one as truth. This keeps absence of evidence separate from evidence of incompatibility. Source-specific fields remain attached to their adapter provenance and do not become ranking features without canonicalization.
+Separating observation from resolution prevents operational failures or policy restrictions from masquerading as negative dataset properties. An observation state characterizes a single entry: a bounded sample measurement (\texttt{observed}) remains distinct from an unverified publisher field (\texttt{single\_source\_claim}), a missing property (\texttt{unknown}), a policy-disallowed route (\texttt{unsupported}), or an attempted request that errored (\texttt{failed}). The resolution layer summarizes cross-entry agreement on the same claim without assuming source independence or picking a winner by heuristic priority, keeping absence of evidence separate from active conflict.
 
-Bounded fingerprints record structural and content summaries only when acquisition is supported by the source policy. A failed endpoint produces a failure state, and an unsupported sampling route remains unsupported; neither becomes a zero-valued observation. Diagnostics such as null-cell rate, duplicate-record rate, column types, or observed target frequencies are interpreted within the sampled rows. They do not estimate full-dataset quality unless a separate sampling design supports that inference, which is outside this study.
+Bounded fingerprints populate structural and content diagnostics---such as null-cell rate, duplicate-record rate, column types, and observed target frequencies---only when the source policy permits sampling. Any discrepancy or failure remains explicit rather than defaulting to zero. Figure~\ref{fig:evidence-model} illustrates both layers, and Table~\ref{tab:evidence-states} defines each state's operational meaning.
 
-Table~\ref{tab:evidence-states} distinguishes the two state layers and the treatment of each state. The observation state is attached to one entry, while resolution summarizes the relation among entries about the same claim. In particular, a failed or unsupported operation does not become an observed absence, and conflicting claims remain visible rather than being averaged or selected by an implicit source preference.
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.96\textwidth]{../figures/pdf/fig02_evidence_model.pdf}
+\caption{Two-layer evidence representation. Observation states describe a single source-attributed entry; resolution states summarize agreement across entries. The M3 example refers to the ten-record development corpus. The license URI example is a resolver representation mismatch and does not establish substantively incompatible terms.}
+\label{fig:evidence-model}
+\end{figure*}
 
 \begin{table*}[!t]
 \caption{Evidence state semantics and interpretation}
@@ -96,7 +127,7 @@ Observation & \texttt{unsupported} & The operation or access route is disallowed
 Observation & \texttt{failed} & A supported operation was attempted but failed operationally & Failure remains distinct from a measured zero or negative dataset property.\\
 Observation & \texttt{unknown} & The property was unstated, missing, or not observed & Missing information remains unknown.\\
 Resolution & \texttt{unresolved} & Evidence is single-source or does not establish agreement or conflict & No cross-source conclusion is asserted.\\
-Resolution & \texttt{corroborated} & Independent sources agree, or a claim matches a direct observation & Agreement is recorded without a numeric confidence value.\\
+Resolution & \texttt{corroborated} & Multiple substantive observations agree, without an independence check & Agreement is recorded without a numeric confidence value.\\
 Resolution & \texttt{conflicting} & Entries assert values the resolver does not reconcile, including textual mismatches & Both claims and their provenance are retained.\\
 Resolution & \texttt{unknown} & No evidence exists, or all entries are unknown or failed & The target claim remains undetermined.\\
 \bottomrule
@@ -104,7 +135,7 @@ Resolution & \texttt{unknown} & No evidence exists, or all entries are unknown o
 \end{table*}
 
 \subsection{Gating, utility, and set selection}
-The engine first applies three hard gates: a confirmed modality mismatch; a dataset license claim matching a task's prohibited-license constraint; or a credential-gated Kaggle asset when anonymous public access is required and gated access is disallowed. A gated candidate is excluded before ranking. The license rule operates on a recorded claim and does not make a legal determination.
+Before any soft scoring, \texttt{TaskUtilityEstimator} enforces exactly three hard gates: (1) confirmed modality incompatibility, (2) a recorded license claim matching a prohibited-license constraint, and (3) a credential-gated Kaggle asset when the task requires anonymous public access and disallows gated sources. Hardware-memory and freshness constraints are \emph{not} implemented as hard gates in \texttt{estimator.py}; hardware limits function as process design ceilings rather than per-candidate eligibility filters. Any candidate failing a hard gate is excluded prior to ranking, and the license gate operates strictly on recorded claims without making legal determinations.
 
 Let $\mathcal{D}_q$ be the task-conditioned candidate pool. Define $g_1$, $g_2$, and $g_3$ to equal one when a candidate passes, respectively, the confirmed-modality, prohibited-license-claim, and required-anonymous-access gates described above. A modality passes when the task's known required modality is compatible with the recorded modalities (including multimodal or unknown metadata); a license gate applies only when the recorded claim matches a prohibited term; and the access gate applies to Kaggle when public access is required and gated access is disallowed. Eligibility is therefore:
 \begin{equation}
@@ -112,14 +143,21 @@ Let $\mathcal{D}_q$ be the task-conditioned candidate pool. Define $g_1$, $g_2$,
 \{d\in\mathcal{D}_q: g_1(q,d)=g_2(q,d)=g_3(q,d)=1\}.
 \label{eq:eligibility}
 \end{equation}
+Figure~\ref{fig:hard-gating} depicts the three gate decisions and their order before utility scoring. In the unperturbed M8 run, only the modality gate excluded candidates; the license and anonymous-access gates were implemented but did not activate.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.90\textwidth]{../figures/pdf/fig03_hard_gating.pdf}
+\caption{Hard-compatibility decision path. All 140 M8 exclusions among 192 task--dataset evaluations were modality mismatches; the prohibited-license and credential gates did not activate in the unperturbed run. The observed $+0.377600$ is the mean-utility change from the hybrid-RRF rung to the next cumulative rung with hard gates, not an isolated universal causal effect.}
+\label{fig:hard-gating}
+\end{figure*}
 
 For eligible candidates, let $u_1,\ldots,u_7$ denote the normalized task, modality, target, structure, quality, governance, and access-feasibility component scores. Task utility is their equal-weight mean:
 \begin{equation}
 U(q,d)=\frac{1}{7}\sum_{j=1}^{7}u_j(q,d).
 \label{eq:utility}
 \end{equation}
-Equation~\ref{eq:utility} formalizes the equal contribution of those seven component scores for each eligible task--candidate pair.
-The five-dimension candidate score---fit, utility, evidence support, content coverage, and risk penalty---uses fixed weights:
+The five-dimension candidate score---fit, utility, evidence support, content coverage, and risk penalty---uses project-authored baseline heuristic weights:
 \begin{equation}
 \begin{aligned}
  s(q,d) &= 0.35F(q,d)+0.35U(q,d)+0.15E(q,d)\\
@@ -127,18 +165,17 @@ The five-dimension candidate score---fit, utility, evidence support, content cov
 \end{aligned}
 \label{eq:score}
 \end{equation}
-Equations~\ref{eq:eligibility}--\ref{eq:score} separate feasibility from preference: an ineligible candidate is removed before the score orders the eligible pool. These scores are heuristic estimates, not calibrated probabilities. Popularity can appear as context or inform a role, but it is not a direct suitability bonus.
+Equations~\ref{eq:eligibility}--\ref{eq:score} separate feasibility from preference: an ineligible candidate is removed before the score orders the eligible pool. These scores are heuristic estimates, not calibrated probabilities, and popularity is excluded from the core suitability formula.
 
-The two score levels should not be conflated. The seven utility components express compatibility estimates used by the task-utility estimator; the five dimensions in Equation~\ref{eq:score} combine that estimate with fit and evidence-related terms for ordering eligible candidates. Fit summarizes task, modality, and target alignment. Evidence support reflects the state and provenance of relevant claims. Content coverage reflects what bounded inspection observed. Risk captures unresolved task-relevant concerns. Weights are specified in the implementation and were not fit on M8 labels.
+The two score levels serve distinct roles. The seven utility components capture compatibility signals within the estimator, whereas Equation~\ref{eq:score} combines that aggregate with fit, evidence support, coverage, and risk for candidate ordering. Fit summarizes task, modality, and target alignment; evidence support averages five state-derived facets (modality, structure, governance, quality/fingerprint presence, and access) from utility-component states and fingerprints rather than formal claim-resolution counts. Content coverage multiplies structural compatibility by one minus the fingerprint's missing-cell ratio (defaulting to zero when absent), and risk penalizes unresolved task-relevant concerns. All weights are fixed baseline heuristics and were not fit on M8 labels.
 
-For the set selector, pairwise attribute distance is the mean of lineage distance, schema-feature distance, and source distance:
+For the set selector, pairwise attribute distance averages lineage, schema-feature, and source distances:
 \begin{equation}
 \operatorname{dist}(a,b)=
 \frac{d_{\mathrm{lin}}(a,b)+d_{\mathrm{schema}}(a,b)+d_{\mathrm{src}}(a,b)}{3}.
 \label{eq:distance}
 \end{equation}
-Equation~\ref{eq:distance} is the pairwise distance used both by greedy selection and by the reported diversity statistic.
-The lineage term is 0 for a confirmed same family, 1 for a different family, and 0.5 when unresolved. The schema term is Jaccard distance for two nonempty feature-token sets, 0.5 when both are empty, and 0.8 when only one is empty. The source term is 0 for a shared known source and 1 otherwise. The implementation rounds each pairwise distance to four decimal places. Set diversity is the mean of these pairwise distances, rounded to four decimals, with value zero for sets of size at most one:
+The lineage term is 0 for a confirmed same family, 1 for a different family, and 0.5 when unresolved; the schema term uses Jaccard distance on nonempty feature-token sets (0.5 when both are empty, 0.8 when one is empty); and the source term is 0 for a shared known source and 1 otherwise. Each pairwise distance is rounded to four decimal places in code. Set diversity is the mean of these pairwise distances, rounded to four decimals, and equals zero for sets of size at most one:
 \begin{equation}
 D(S)=
 \begin{cases}
@@ -148,7 +185,6 @@ D(S)=
 \end{cases}
 \label{eq:set-diversity}
 \end{equation}
-Equation~\ref{eq:set-diversity} computes the mean over unordered pairs and returns zero when fewer than two items are selected.
 
 The selector greedily builds a set up to $k=3$. At each step it excludes candidates that the implemented family-linkage check identifies as a same-family duplicate of any selected item. The marginal diversity contribution is one for the first selection and otherwise the minimum distance to the selected set:
 \begin{equation}
@@ -168,7 +204,7 @@ S_{t+1}&=S_t\cup\{d_t\}.
 \end{aligned}
 \label{eq:selection}
 \end{equation}
-Equation~\ref{eq:selection} is the implemented bounded greedy step. Selection stops at $k=3$ or when no eligible nonredundant candidate remains; ties use the marginal gain rounded to six decimals, intrinsic score rounded to six decimals, then the lexicographically greatest dataset identifier. The default is $\lambda_{\mathrm{div}}=0.20$. This bounded greedy rule is a heuristic; no formal submodularity claim is made. The resulting cards link selected records to scores, evidence identifiers, fingerprints, and reasons for fit and caveats.
+Equation~\ref{eq:selection} is the implemented bounded greedy step. Selection stops at $k=3$ or when no eligible nonredundant candidate remains; ties use the marginal gain rounded to six decimals, intrinsic score rounded to six decimals, then the lexicographically greatest dataset identifier. The default is $\lambda_{\mathrm{div}}=0.20$. This bounded greedy rule is a heuristic; no formal submodularity claim is made. The resulting cards link selected records to scores, evidence references, fingerprints, and reasons for fit and caveats.
 
 Selection is applied only after gating. Family-aware exclusion uses the implemented corroborated family-linkage decision; the diversity term can still alter composition when no same-family pairs exist because it also considers schema and source attributes. Utility and diversity are reported separately to expose this trade-off. Each result remains specific to the benchmark, its attributes, and the chosen weight.
 
@@ -188,11 +224,11 @@ and the M8 macro-average across tasks is
 \end{equation}
 where $Q$ is the set of eight fixed M8 tasks. In the recorded M8 results all eight selected sets are nonempty. Equations~\ref{eq:set-utility} and~\ref{eq:aggregation} match the recorded per-task set utility and subsequent arithmetic mean; tasks are not weighted by set size.
 
-Recommendation cards expose dataset and task identifiers, rank, component signals, utility estimate, evidence-entry and fingerprint references, selection role, and structured reasons for fit and caveats. The associated set record retains selected identifiers, aggregate utility and diversity, gate exclusions, target size, and diversification parameter. This gives a trace from the displayed recommendation to recorded evidence without presenting a claim as independently verified.
+Recommendation cards expose dataset and task identifiers, rank, component signals, utility estimate, evidence-entry and fingerprint references, selection role, and structured reasons for fit and caveats. The associated set record retains selected identifiers, aggregate utility and diversity, gate exclusions, target size, and diversification parameter. This provides a trace from a displayed recommendation to recorded evidence without presenting a claim as independently verified.
 
 The design envelope derived in M0 is a 128 MiB process ceiling, a 20,000 ms cold per-task budget, and the bounded sample limit above. These are project design limits, not a guarantee that every optional backend meets them.
 
-The implemented flow keeps candidate discovery, evidence processing, and selection as traceable stages (Fig.~\ref{fig:pipeline}). Source adapters preserve native provenance in canonical records. The evidence ledger stores claims and observations, while fingerprints retain bounded sample scope. Gating precedes utility and multi-objective scoring. The selector then constructs the set and emits cards linked to the evidence used. M8 starts from its frozen corpus and does not invoke the retrieval stage as a live search operation.
+The implemented flow keeps candidate discovery, evidence processing, and selection as traceable stages (Fig.~\ref{fig:pipeline}). Source adapters preserve native provenance in canonical records. The evidence ledger stores claims and observations, while fingerprints retain bounded sample scope. Gating precedes utility and multi-objective scoring. The selector then constructs the set and emits cards linked to the evidence used. M8 uses previously recorded corpus, evidence, fingerprints, utility estimates and gate flags; it does not repeat upstream collection, fingerprinting or live retrieval. Separate perturbation fixtures re-evaluate targeted records.
 
 Algorithm~\ref{alg:pipeline} summarizes the implemented decision order. Its inputs include the candidate records and their recorded evidence and fingerprints; live retrieval is outside the M8 evaluation. The stopping rule is bounded by the target set size or exhaustion of candidates that pass the gates and family check.
 
@@ -217,55 +253,23 @@ Algorithm~\ref{alg:pipeline} summarizes the implemented decision order. Its inpu
   \State choose $d\in A$ maximizing $s(q,d)+\lambda_{\mathrm{div}}\delta(d\mid S)$ with implemented tie-breaks
   \State $S\gets S\cup\{d\}$
 \EndWhile
-\State emit cards for $S$ with score, evidence identifiers, fingerprint scope, and recorded reasons
+\State emit cards for $S$ with score, stored evidence-reference entries, fingerprint scope, and recorded reasons
 \end{algorithmic}
 \end{algorithm}
 
-\begin{figure*}[t]
-\centering
-\begin{tikzpicture}[
-  node distance=0.28in and 0.30in,
-  box/.style={draw,rounded corners,align=center,text width=1.48in,minimum height=0.62in,inner sep=4pt,font=\small},
-  arrow/.style={-{Latex[length=2mm]},thick}
-]
-\node[box] (task) {Structured task specification};
-\node[box,right=of task] (pool) {Candidate pool\\retrieval or frozen M8 corpus};
-\node[box,right=of pool] (canon) {Canonical records\\with source provenance};
-\node[box,below=of canon] (evidence) {Evidence ledger\\observation and resolution states};
-\node[box,left=of evidence] (sample) {Bounded sample probe\\fingerprint and scope};
-\node[box,left=of sample] (gate) {Hard compatibility gates\\exclude confirmed conflicts};
-\node[box,below=of gate] (rank) {Utility and multi-objective scores\\fixed heuristic weights};
-\node[box,right=of rank] (select) {Family-aware greedy selection\\bounded set and diversity};
-\node[box,right=of select] (cards) {Traceable recommendation cards\\scores, evidence, and caveats};
-\draw[arrow] (task) -- (pool);
-\draw[arrow] (pool) -- (canon);
-\draw[arrow] (canon) -- (evidence);
-\draw[arrow] (evidence) -- (sample);
-\draw[arrow] (sample) -- (gate);
-\draw[arrow] (gate) -- (rank);
-\draw[arrow] (rank) -- (select);
-\draw[arrow] (select) -- (cards);
-\end{tikzpicture}
-\caption{Implemented recommendation flow. The M8 evaluation supplies the frozen candidate pool directly; retrieval is evaluated separately and is not measured as live M8 recall.}
-\label{fig:pipeline}
-\end{figure*}
+\section{Experimental Methodology}
+\label{sec:methodology}
+The experimental evaluation separates component retrieval (M2), development-corpus mechanisms (M3--M7), and the frozen offline benchmark (M8). M2 compares BM25, \texttt{all-MiniLM-L6-v2} dense retrieval, and reciprocal-rank fusion (RRF) on ten development records, four manually curated queries, and five relevance pairs derived from source descriptions. Each method/query timing is a single uncounterbalanced call without warm-up or repeats, and the shared process-level peak RSS cannot isolate BM25 memory from the dense backend.
 
-\subsection{Evaluation settings and interpretation}
-M2 compares BM25, MiniLM dense retrieval, and reciprocal-rank fusion (RRF) on ten development records, four manually curated queries, and five relevance pairs derived from source descriptions. The benchmark reports Recall@1/3, latency, model/index preparation time, and process memory. Each method/query timing is a single measured call without a warm-up call or repeats; results are descriptive.
+In contrast, M8's dense ablation rung did \emph{not} use MiniLM; it used the lightweight 64-bin \texttt{TestDenseEncoder} indexed via Python's built-in \texttt{hash(token) \% 64}, and its hybrid rung fused that test-vector ranking with BM25. Because the historical \texttt{PYTHONHASHSEED} was not recorded, exact fresh-process replay of M8's dense and hybrid test-vector orderings is not established.
 
-The lexical and dense rank lists are fused with reciprocal-rank fusion using the recorded configuration. M2 relevance labels were formed from source descriptions for a small component comparison, not from an independent relevance panel. The shared process-level peak RSS cannot support an isolated memory comparison for BM25.
+M3--M7 operate on a ten-record development corpus covering evidence logging (M3), bounded sample fingerprinting (M4), utility baselines against a project-authored rubric (M5), standalone exploration-pool simulation (M6, which does not feed M8), and family-aware greedy selection (M7). A subsequent audit of M5 revealed that its nDCG calculation preserved a shared corpus order rather than sorting by predicted utility, and its correlation metrics broke ties by dataset identifier; Table~\ref{tab:development} and Section~\ref{sec:m3-m7} document these limits explicitly.
 
-M3--M7 use a ten-record development corpus. M3 records evidence claims; M4 fingerprints accessible bounded samples; M5 compares metadata-only, evidence-ledger, and fingerprint-augmented utility baselines against a project-authored rubric; M6 is a standalone exploratory pool simulation; M7 compares utility-only (R1), multi-objective (R2), and family-aware greedy (R3) selection. M6 does not feed M8.
+M8 evaluates 24 frozen records across eight structured tasks (192 task--dataset pairs) with target $k=3$ and application seed 20260902, passing the fixed pool directly to the engine rather than running live retrieval. One Kaggle Heart Disease record was excluded after an HTTP 403 response under the recorded access policy. Although M8 was configured for offline execution, \texttt{resources.py} tracks network telemetry using a nullable \texttt{zero\_egress\_verified} field (\texttt{bool | None}) and \texttt{test\_zero\_network\_behavior} patches \texttt{socket.socket.connect} only around harness construction and \texttt{load\_inputs()}; whole-run network isolation was not monitored. Reference labels were authored within the project prior to evaluation without access to M8 scores, and the 24 frozen fingerprint scopes omit the missing-cell ratio field read by coverage (defaulting it to zero).
 
-M5's three configurations add information in stages: A uses metadata only, B adds the M3 evidence ledger, and C also uses M4 fingerprints. Each is compared with the same project-authored rubric over four task specifications and ten records. This is a within-project ranking-consistency check. Shared task-compatibility concepts between rubric and estimator mean that agreement is not an external measure of predictive usefulness or downstream model performance.
+Because every task receives the same 24-record manifest-ordered pool, M8 ablations measure ordering, gating, scoring, and selection conditional on that fixed pool rather than live search recall. The nine cumulative conditions progress from corpus order (R0), BM25 (Rung 1), 64-bin test-vector dense (Rung 2), and BM25/test-vector RRF (Rung 3) through hard compatibility gates (Rung 4), utility-only R1 (Rung 5), multi-objective R2 (Rung 6), farthest-first without family exclusion (Rung 7), and full family-aware R3 (Rung 8). Because four image/text tasks retain only two eligible items after gating while four tabular tasks retain three, rung-to-rung macro utility changes reflect both eligibility filtering and realized set size.
 
-M8 evaluates 24 frozen records against eight structured tasks (192 task--dataset pairs), with target $k=3$, seed 20260902, and the candidate corpus passed directly to the engine. One Kaggle Heart Disease record was excluded after an HTTP 403 response under the recorded access policy. The ablation's retrieval conditions reorder or rank this same pool. They are not live retrieval runs and do not measure end-to-end retrieval recall. The recorded run was on macOS arm64/Python 3.14.6, with network egress forbidden and zero egress verified. The reference labels were recorded before the M8 harness ran and without seeing M8 scores; the same project author produced them, with no independent annotator, inter-annotator agreement, or external validation.
-
-For each task, the supplied pool contains the same 24 records in the frozen manifest order; the estimator and gates determine which are eligible for ranking. This protocol deliberately conditions all ranking comparisons on that common pool, so changes across ablation rungs can be associated with the configured ordering, eligibility, scoring, or selection stage within this harness. It cannot answer whether a live retriever would find a relevant dataset missing from the pool. The evaluation also uses one fixed task specification per task family and a target set size of three; results do not measure sensitivity to alternate task wording, user constraints, or recommendation-set sizes.
-
-The M8 conditions are cumulative: corpus order; BM25 ordering; dense ordering; hybrid RRF ordering; hybrid ordering plus hard gates; utility-only ranking (R1); multi-objective ranking (R2); farthest-first selection without a family check; and the full system (R3). Mean set utility is calculated per task as the arithmetic mean utility of selected items, then averaged equally across the eight tasks. Since four tasks have two selected items after gating while the other four retain three, rung-to-rung changes are influenced by eligibility and set size. R0 is a corpus-order reference condition, not a generally failing algorithm.
-
-The registered M8 hypotheses distinguish descriptive behaviors from architecture checks. H1 tests same-family redundancy elimination only when an R1 top-$k$ set contains an eligible pair; H2 measures reordering among utility-near divergent pairs; H3 tests utility retention at tolerance $\epsilon=0.03$; H4 separates exclusion of popularity from direct scoring from an empirical task-level association test; and H5 checks that recommendation roles have grounding evidence. Table~\ref{tab:protocol} summarizes the evaluation scopes and their boundaries. None of these outcomes is a general performance guarantee.
+The registered M8 hypotheses separate empirical checks from structural invariants: H1 tests same-family redundancy elimination when an R1 top-$k$ set contains an eligible pair; H2 tracks reordering among utility-near divergent pairs; H3 checks utility retention within $\epsilon=0.03$; H4 audits popularity exclusion; and H5 verifies role-grounding preconditions. Table~\ref{tab:protocol} summarizes these evaluation scopes and boundaries.
 
 \begin{table*}[t]
 \caption{Evaluation settings and protocol boundaries}
@@ -278,90 +282,38 @@ Setting & Corpus and task scope & Protocol & Interpretation boundary\\
 \midrule
 M0 envelope & Local process measurements & Cold-request and sample-access measurements informed design ceilings & 128 MiB process ceiling; 20,000 ms cold per-task budget; 32 records / 64 MiB per sample\\
 M2--M7 development & 10 canonical records; four queries or tasks as specified & Component retrieval, ledger, sample fingerprint, rubric, exploration, and ranking studies & M5 rubric labels are project-authored; studies are not a sample of the full catalog\\
-M8 frozen benchmark & 24 records $\times$ 8 tasks = 192 pairs; $k=3$ & Fixed corpus, deterministic run, seed 20260902; robustness and sensitivity fixtures separate & macOS arm64/Python 3.14.6; zero egress verified; no web-scale or downstream-model evaluation\\
+M8 frozen benchmark & 24 records $\times$ 8 tasks = 192 pairs; $k=3$ & Fixed corpus and recorded seed 20260902; robustness and sensitivity fixtures separate & macOS arm64/Python 3.14.6; historical hash seed unknown; no whole-run egress telemetry\\
 \bottomrule
 \end{tabularx}
 \end{table*}
 
 \section{Results}
 \subsection{M8 hard-gating jump and post-gating plateau}
-The principal M8 result is the rise in mean set utility from 0.4414 at hybrid RRF to 0.8189 after hard gating. Of 192 task--dataset evaluations, 140 were excluded, all by the modality gate; the prohibited-license and required-anonymous-access gates were defined but did not activate in this unperturbed run. Utility-only ranking then reached 0.8588, and multi-objective scoring, farthest-first selection without family checks, and the full system each remained at 0.8588. Table~\ref{tab:ablation} reports the cumulative ladder. Thus hard gating accounts for the largest observed change in this cumulative ablation, while the later stages form a flat mean-utility plateau on this corpus and rubric.
+Across the eight M8 tasks, macro mean selected heuristic utility rose from 0.441350 under BM25/test-vector RRF to 0.818950 once hard compatibility gates were applied, a cumulative difference of +0.377600 over pre-rounded task utilities. Of the 192 task--dataset pairs, the modality gate excluded 140, while the prohibited-license and anonymous-access gates did not activate. Utility-only ranking (R1) then reached 0.858825, and R2, farthest-first, and R3 preserved that same macro mean.
 
-\begin{table}[t]
-\caption{M8 cumulative ablation over the fixed candidate pool}
-\label{tab:ablation}
+\begin{figure*}[!t]
 \centering
-\footnotesize
-\begin{tabular}{clc}
-\toprule
-Rung & Condition & Mean set utility\\
-\midrule
-0 & Corpus-order reference & 0.2191\\
-1 & BM25 only & 0.4684\\
-2 & Dense only & 0.4085\\
-3 & Hybrid RRF & 0.4414\\
-4 & Hybrid plus hard gates & 0.8189\\
-5 & Utility only (R1) & 0.8588\\
-6 & Multi-objective (R2) & 0.8588\\
-7 & Farthest-first, no family check & 0.8588\\
-8 & Full system (R3) & 0.8588\\
-\bottomrule
-\end{tabular}
-\end{table}
+\includegraphics[width=0.98\textwidth]{../figures/pdf/fig04_ablation.pdf}
+\caption{Nine-rung cumulative M8 ablation on the same frozen candidate pool. The left panel shows mean set utility over eight tasks and the observed $+0.377600$ change at the hard-gating rung; the right panel shows task-level utility at each rung. The sequence combines configured ordering, eligibility, scoring, and selection changes; the jump is a benchmark-specific cumulative contrast, not an isolated causal effect.}
+\label{fig:ablation}
+\end{figure*}
 
-These are cumulative conditions, not isolated causal effects. Rungs 0--3 selected three items per task; after gating, the four image/text tasks retained two eligible candidates each and the four tabular tasks retained 11 each. Because $k=3$, each image/text result exhausts its eligible pool, structurally constraining set membership, utility, and diversity comparisons; the tabular tasks permit selection among 11 candidates. The aggregate plateau therefore does not establish that R1, R2, and R3 are universally equivalent or make identical decisions. The 0.4414-to-0.8189 change also reflects eligibility and realized set size as well as ranking. Mean set utility is the system's own heuristic estimator evaluated on selected items, not agreement with project-authored reference labels or an independent recommendation-quality metric. The fixed-pool design also means the first four conditions say nothing about live search recall.
+Because the nine conditions are cumulative, the +0.377600 jump reflects eligibility filtering and realized set size alongside ranking. Rungs 0--3 always selected three items per task, whereas post-gating pools retained only two eligible candidates for each of the four image/text tasks (leaving 52 eligible pairs and 20 selected cards overall). Because hard-gated items carry zero utility in the estimator, removing them mechanically raises mean selected utility. Likewise, matching macro means across R1--R3 do not imply identical sets (Fig.~\ref{fig:ablation}): on the Iris task, R2 selects two Iris mirrors whereas R3 replaces one with Wine. All values measure the system's internal heuristic estimator rather than independent relevance or downstream model performance, and the first four rungs do not measure live retrieval recall.
 
 \subsection{Diversity--utility sensitivity}
-The full eight-point $\lambda_{\mathrm{div}}$ sweep shows that utility alone hides changes in the selected sets. Mean diversity rose from 0.5000 at weights 0.00--0.10 to 0.5278 at 0.15--0.20, 0.5556 at 0.25, and 0.6111 at 0.30--0.40. Mean utility stayed at 0.858825 through 0.20, then fell to 0.855850 at 0.25 and 0.849950 at 0.30--0.40. Diversity increased by 0.1111 at the high settings while utility decreased by 0.008875 (about 0.0089). Membership changed despite zero qualifying same-family pairs in M8.
+The full eight-point $\lambda_{\mathrm{div}}$ sweep shows that utility alone hides changes in the selected sets. Mean diversity rose from 0.5000 at weights 0.00--0.10 to 0.5278 at 0.15--0.20, 0.5556 at 0.25, and 0.6111 at 0.30--0.40. Mean utility stayed at 0.858825 through 0.20, then fell to 0.855850 at 0.25 and 0.849950 at 0.30--0.40. From $\lambda=0$ to $0.40$, diversity increased by 0.111100; from the default $0.20$ to $0.40$, it increased by 0.083325. In either comparison macro utility decreased by 0.008875. Membership changed despite no same-family pair qualifying under the registered R1 trigger; a separate Iris rung-7/rung-8 case exercised family exclusion.
 
-Figure~\ref{fig:lambda-sweep} shows the plateau and trade-off across the recorded settings; Table~\ref{tab:lambda} retains the exact values and set-overlap measure.
+Figure~\ref{fig:lambda-sweep} presents the eight tested settings and task-level membership stability. Table~\ref{tab:lambda} retains the exact aggregate values and mean set Jaccard against the default weight.
 
-\begin{figure}[t]
+\begin{figure*}[!t]
 \centering
-\begin{tikzpicture}
-\begin{axis}[
-  width=0.96\columnwidth,height=1.15in,
-  title={(a) Mean set utility},
-  xlabel={$\lambda_{\mathrm{div}}$},ylabel={Utility (0--1)},
-  xmin=-0.01,xmax=0.41,ymin=0,ymax=1,
-  xtick={0,0.10,0.20,0.30,0.40},
-  ytick={0,0.5,1.0},
-  xticklabel style={font=\scriptsize},
-  yticklabel style={font=\scriptsize},
-  label style={font=\small},title style={font=\small},
-  grid=major,grid style={gray!25}
-]
-\addplot[blue!70!black,mark=*,thick] coordinates {
-  (0.00,0.858825) (0.05,0.858825) (0.10,0.858825) (0.15,0.858825)
-  (0.20,0.858825) (0.25,0.855850) (0.30,0.849950) (0.40,0.849950)
-};
-\end{axis}
-\end{tikzpicture}
-\\[-2pt]
-\begin{tikzpicture}
-\begin{axis}[
-  width=0.96\columnwidth,height=1.15in,
-  title={(b) Mean set diversity},
-  xlabel={$\lambda_{\mathrm{div}}$},ylabel={Diversity},
-  xmin=-0.01,xmax=0.41,ymin=0.48,ymax=0.63,
-  xtick={0,0.10,0.20,0.30,0.40},
-  xticklabel style={font=\scriptsize},
-  yticklabel style={font=\scriptsize},
-  label style={font=\small},title style={font=\small},
-  grid=major,grid style={gray!25}
-]
-\addplot[orange!85!black,mark=square*,thick] coordinates {
-  (0.00,0.5000) (0.05,0.5000) (0.10,0.5000) (0.15,0.527775)
-  (0.20,0.527775) (0.25,0.55555) (0.30,0.6111) (0.40,0.6111)
-};
-\end{axis}
-\end{tikzpicture}
-\caption{M8 diversity-weight sensitivity over eight fixed tasks: (a) mean set utility on its full normalized 0--1 scale and (b) mean set diversity. Utility is unchanged through $\lambda_{\mathrm{div}}=0.20$, then declines as diversity increases at higher settings. The full-scale utility axis avoids visually magnifying the small change; Table~\ref{tab:lambda} reports the exact values and mean Jaccard against the default.}
+\includegraphics[width=0.96\textwidth]{../figures/pdf/fig05_diversity_sensitivity.pdf}
+\caption{M8 diversity-weight sensitivity across eight fixed tasks. Panel (a) shows utility versus mean pairwise attribute diversity on the full normalized 0--1 utility scale; panel (b) shows each task's selected-set Jaccard against the default $\lambda_{\mathrm{div}}=0.20$. The finite sweep shows a measured trade-off on this candidate pool, not a universally preferred weight.}
 \label{fig:lambda-sweep}
-\end{figure}
+\end{figure*}
 
 \begin{table}[t]
-\caption{M8 $\lambda_{\mathrm{div}}$ sensitivity (means over eight tasks)}
+\caption{M8 $\lambda_{\mathrm{div}}$ sensitivity (means over eight tasks). Diversity and Jaccard displays are rounded to four decimals.}
 \label{tab:lambda}
 \centering
 \footnotesize
@@ -381,13 +333,11 @@ $\lambda_{\mathrm{div}}$ & Mean utility & Mean diversity & Jaccard vs. 0.20\\
 \end{tabular}
 \end{table}
 
-The sweep is finite and does not establish stability outside these values. The $\epsilon=0.03$ threshold belongs to the registered utility-retention hypothesis, not to a separate sensitivity criterion. In M8, H1 was not applicable because no R1 top-$k$ set contained a qualifying same-family pair. This does not negate the separate M7 development observation.
+The sweep is finite and does not establish stability outside these values. Separately configured positive/risk score-weight perturbations did not propagate to recommendation scoring; their unchanged outcomes provide no evidence of weight robustness. The $\epsilon=0.03$ threshold belongs to the registered utility-retention hypothesis, not to a separate sensitivity criterion. In M8, H1 was not applicable because no R1 top-$k$ set contained a qualifying same-family pair. This does not negate either the separate Iris rung-7/rung-8 case or the separate M7 development observation.
 
 The task-level records qualify the aggregate plateau. Across $\lambda_{\mathrm{div}}=0.00$ through $0.20$, macro mean utility remains 0.858825, even though the tabular-diabetes selected set differs at 0.00--0.10 and returns to the default membership by 0.15. At 0.25, the Iris set changes and macro utility is 0.855850; at 0.30 and 0.40, Iris, Titanic, and wine memberships differ from the default, and macro utility is 0.849950. At $\lambda_{\mathrm{div}}=0.40$, utility falls from 0.8809 to 0.8571 for Iris, from 0.9283 to 0.9045 for Titanic, and from 0.8568 to 0.8334 for wine; the other five task-level utilities remain unchanged. These three decreases limit the macro-average decline from 0.20 to 0.40 to 0.008875. Thus, the diversity increase is not utility-free for every affected task, and the aggregate result should not be interpreted as ranking or membership invariance. The observed plateau is specific to these tasks, candidates, and eight tested weights.
 
-This heterogeneity is concentrated in the tabular tasks. Across the full sweep, the two image tasks and two text tasks retain the same selected membership, utility, and diversity. Diabetes has a membership change at the three lowest tested weights but retains mean set utility 0.9045; its diversity is 0.7222 from the default weight onward. Iris changes membership at $\lambda_{\mathrm{div}}=0.25$; Titanic and wine first differ from their default sets at 0.30, and all three have Jaccard 0.5 against default at 0.30 and 0.40. At 0.40, their task utilities are 0.8571, 0.9045, and 0.8334, respectively, and each has set diversity 0.7222. These task records show that the aggregate utility cost is localized to three of eight tasks in the tested endpoint comparison. They do not identify a universally preferred weight or support extrapolation beyond this frozen pool.
-
-Table~\ref{tab:task-sensitivity} makes this concentration visible without collapsing tasks into a single macro-average. At the default weight, set utility varies from 0.7786 on both image tasks to 0.9283 on Titanic; at 0.40, only Iris, Titanic, and wine change utility, while the other five task-level values remain constant. Jaccard is computed against each task's selected set at the default $\lambda_{\mathrm{div}}=0.20$; a value of 0.5 indicates partial membership overlap, not a rank-correlation measure.
+Table~\ref{tab:task-sensitivity} reports the recorded task-level endpoints and selected-set Jaccard values; the latter describe membership overlap, not rank correlation.
 
 \begin{table*}[!t]
 \caption{M8 task-level sensitivity endpoints at $\lambda_{\mathrm{div}}=0.20$ and $0.40$}
@@ -411,33 +361,29 @@ Tabular--wine & 0.8568 & 0.5000 & 0.8334 & 0.7222 & 0.5\\
 \end{table*}
 
 \subsection{Retrieval and resource trade-off}
-On the small M2 development benchmark, BM25, dense MiniLM, and hybrid RRF each reached Recall@1 of 0.875 and Recall@3 of 1.000. The recorded means were 0.0602 ms for BM25, 700.1929 ms for dense retrieval, and 15.0808 ms for hybrid. Dense per-query latency ranged from 16.30 to 1,870.23 ms. Index construction took 81,000.40 ms and embedding generation 5,038.56 ms. The combined retrieval benchmark process reached 475,234,304 bytes (453.22 MiB) peak RSS; memory was not isolated per backend, and BM25 peak RSS was not separately recorded. This one-pass, no-warm-up, no-repeat comparison on four queries does not establish general retrieval superiority. BM25 is the constrained retrieval default; optional dense MiniLM is outside the 128 MiB ceiling.
+On the small M2 development benchmark, BM25, dense MiniLM, and hybrid RRF each reached Recall@1 of 0.875 and Recall@3 of 1.000. Figure~\ref{fig:resource-envelope} shows their recorded query latencies and the separate M8 resource measurement. The four-query comparison used one call per query without warm-up or repeats. The fixed BM25, dense, hybrid order, lack of counterbalanced trials, and possible warm-state effects prevent a controlled dense-versus-hybrid speed comparison. The 453.22 MiB RSS is shared by the M2 benchmark process for Dense and Hybrid; it is not isolated component memory, and BM25-only RSS was not measured. The shared M2 process containing the optional MiniLM backend exceeded the 128 MiB design ceiling; isolated backend peaks were not measured.
 
+The M8 evaluation harness took 327.49 ms for one eight-task suite, including input loading, baseline and ablation evaluation, hypothesis checks, sensitivity, robustness and consistency analysis. Initial runner preflight, startup, configuration construction and output serialization lie outside that timer. Its 33.11 MiB value is process-lifetime peak RSS. Neither figure is an isolated per-task recommendation latency. Whole-run network telemetry was unavailable.
 
-Table~\ref{tab:m2} summarizes this component comparison.
-
-\begin{table}[t]
-\caption{M2 retrieval comparison}
-\label{tab:m2}
+\begin{figure*}[!t]
 \centering
-\footnotesize
-\begin{tabular}{lcccc}
-\toprule
-Method & R@1 & R@3 & Mean ms/query & Peak RSS\\
-\midrule
-BM25 & 0.875 & 1.000 & 0.0602 & N/A\\
-Dense MiniLM & 0.875 & 1.000 & 700.1929 & Shared process\\
-Hybrid RRF & 0.875 & 1.000 & 15.0808 & Shared process\\
-\bottomrule
-\end{tabular}
-\end{table}
+\includegraphics[width=0.92\textwidth]{../figures/pdf/fig06_resource_envelope.pdf}
+\caption{Recorded resource measurements have distinct operation scopes. M2 means over four single query calls are BM25 0.0602 ms, dense MiniLM 700.1929 ms and hybrid retrieval 15.0808 ms; hybrid includes both component retrievals and RRF. M2 model/engine initialization took 81000.40 ms. M8 harness time was 327.49 ms for one eight-task suite. Process-lifetime peak RSS was 453.22 MiB for the shared M2 process and 33.11 MiB for M8; BM25-only RSS was unavailable. The 20 s per-task budget is a query design reference, not a suite-time comparison. Whole-run network telemetry was unavailable.}
+\label{fig:resource-envelope}
+\end{figure*}
 
-The dense MiniLM query-time range was 16.30--1,870.23 ms. The shared process RSS for the benchmark was 453.22 MiB; assigning that value to BM25 alone would be unsupported. The configured dense index-build and embedding-generation phases took 81.0 s and 5.04 s respectively. The measurements are single pass on a recorded macOS arm64/Python 3.14.6 environment. A warmed, repeated and per-backend-isolated benchmark would be needed to support more stable latency or memory comparisons.
+\subsection{Recommendation-card traceability}
+Figure~\ref{fig:card-anatomy} documents a recorded M7 R3 card (set \texttt{rec\_62c2ce6a453b59ed93f4e79e}) from \path{experiments/m7/results/recommendation_sets.jsonl}, including its stored evidence entries, fingerprint, utility, and ranking provenance. The weighted score recalculates from the stored component values to $0.87901$ before rounding; the implementation records $0.8790$ (serialized as $0.879$). The M7 card records the first greedy selection, assigned the best-overall role; its first-item marginal diversity of 1.0000 is a selector convention. The same candidate appears in the frozen M8 selection, but the complete M8 recommendation-card payload is not persisted and does not explain the earlier M7 selection. The figure therefore shows the M7 card and makes no live-retrieval claim.
 
-By contrast, the frozen M8 offline recommendation path used 33.11 MiB peak RSS and 327.49 ms wall time, with zero egress verified, within the measured M0 ceiling. These figures apply to different execution paths and should not be combined into a claim that every component fits the envelope.
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.93\textwidth]{../figures/pdf/fig07_card_anatomy.pdf}
+\caption{Anatomy and provenance of a recorded M7 R3 recommendation card for UCI Iris, task \texttt{task\_tabular\_iris}, rank 1 and role \texttt{best\_overall}. The displayed signals yield $0.87901$ before four-decimal rounding to 0.8790. Evidence support 0.3600 aggregates five operational facets; the first-item marginal-diversity value 1.0000 is an initialization convention. The selection rationale is from M7. Whole-run network telemetry was unavailable.}
+\label{fig:card-anatomy}
+\end{figure*}
 
 \subsection{M8 registered outcomes}
-M8's registered outcomes are summarized in Table~\ref{tab:hypotheses}. H2 reordered 3 of 33 utility-near divergent pairs (9.1\%); H3 met the utility-retention criterion with R1 and R3 both at 0.8588, but no mirror case exercised the family rule; H4's popularity exclusion is an implementation invariant while empirical association was not applicable for all eight tasks; H5 found 20/20 assigned roles met grounding preconditions.
+M8's registered outcomes are summarized in Table~\ref{tab:hypotheses}. H1 remains N/A because no R1 set met its same-family eligibility trigger. Separately, the recorded Iris rung-7/rung-8 contrast reduced redundancy from one pair to zero while preserving three items and utility 0.8809; attribute diversity decreased from 0.6111 to 0.5000. This descriptive case does not change the registered H1 outcome. H2 reordered 3 of 33 utility-near divergent pairs; H3 met its utility-retention criterion; H4's empirical association was not applicable; H5 found 20/20 roles met grounding preconditions.
 
 \begin{table}[t]
 \caption{M8 registered hypothesis outcomes}
@@ -450,7 +396,7 @@ ID & Status & Observed result and boundary\\
 \midrule
 H1 & N/A & No R1 top-$k$ set contained a qualifying same-family pair.\\
 H2 & Exploratory & 3/33 utility-near divergent pairs reordered (9.1\%); qualifying pairs were drawn from 6/8 tasks; descriptive only.\\
-H3 & Criterion met & R1 and R3 utility both 0.8588; retention under this corpus geometry.\\
+H3 & Criterion met & R1 and R3 macro utility both 0.858825; retention under this corpus geometry.\\
 H4 & Invariant met & Popularity excluded from scoring; association N/A in all eight tasks.\\
 H5 & Supported & 20/20 assigned roles met grounding preconditions.\\
 \bottomrule
@@ -458,7 +404,7 @@ H5 & Supported & 20/20 assigned roles met grounding preconditions.\\
 \end{table}
 
 \subsection{Robustness and Internal Consistency}
-Four robustness suites covered ten severity trials with zero crashes; Table~\ref{tab:robustness} reports each tested perturbation and its boundary. These fixture outcomes characterize only the tested perturbations. Internal consistency diagnostics over 192 project-authored labels (18 positive) were Brier 0.259314 and five-bin ECE 0.428503; these are not independent calibration estimates.
+Four robustness suites covered ten severity trials with zero crashes; Table~\ref{tab:robustness} reports each tested perturbation and its boundary. These fixture outcomes characterize only the tested perturbations. The consistency audit linearly maps heuristic scores to a binary probability-like scale and compares them with 192 project-authored binary labels (18 positive). Its binary squared-error Brier diagnostic was 0.259314 and its five-bin ECE was 0.428503; neither establishes independent probability calibration.
 
 \begin{table}[t]
 \caption{M8 robustness fixtures and internal consistency audit}
@@ -477,95 +423,102 @@ Consistency audit & 192 pairs, 18 positive; Brier 0.259314 and five-bin ECE 0.42
 \bottomrule
 \end{tabularx}
 \end{table}
-\subsection{Development-Corpus Results (M3--M7)}
-The supporting development results are summarized in Table~\ref{tab:development}. M3's single resolver-classified license conflict is a textual representation mismatch, not evidence by itself of incompatible license terms. M4's zero null and duplicate rates apply only to evaluated samples, including a 32-row Rotten Tomatoes slice whose observed label was constant. Unsupported access and the Beans HTTP 502 failure remain explicit rather than being treated as favorable observations.
+\subsection{Exploratory card pilot}
+Each task--dataset comparison paired Format A (dataset name, source platform, modality, and known size) against Format B (rank, role, scoring and evidence signals, operational context, and explicit fit/caveat reasons). Across three participants and seven primary comparisons each (42 card evaluations and 126 Likert values), Format B received higher descriptive mean ratings for trust, understanding, and actionability (Fig.~\ref{fig:human-pilot}, Table~\ref{tab:pilot}). However, the understanding prompt directly asks why the item appeared and how it fits the task, which only Format B supplies explicitly; this stimulus--question asymmetry was not isolated.
 
-M5's baseline C improved mean Spearman correlation from 0.9576 (A and B) to 0.9667, while NDCG@3/@5/@10 remained 0.5421/0.6094/0.6766 in each configuration. Hard gates excluded 90 of 120 task--candidate evaluations (75\%) in that development comparison. M6 added two under-observed high-utility candidates only for the tabular-wine query, raising that pool's mean utility from 0.5476 to 0.6857; the other three queries had no additions and no candidate met the strict hidden-gem rule.
+All three participants received the same non-counterbalanced schedule (five B-first and two A-first pairs), one participant was a project author, repeat-exposure linkage was uncertain for two participants (leaving the additional 84 repeat-exposure rows exploratory), and no significance tests were conducted. The pilot is strictly descriptive and cannot separate order, exposure, and participant effects or establish recommendation correctness or practitioner preference.
 
-M3 recorded 107 evidence entries across ten development records produced from a controlled, fixture/cache-backed corpus, rather than a live comprehensive catalog crawl. Sixty-seven entries (62.6\%) were single-source claims; among 106 claim resolutions, 90 were unresolved, 15 were unknown, one was conflicting, and none were corroborated. The sole conflict concerned the Rotten Tomatoes record: two Hugging Face fixture-backed entries gave \texttt{MIT} for \texttt{cardData.license} and \texttt{https://opensource.org/licenses/MIT} for \texttt{croissant.license}. The resolver did not normalize a URI to a license identifier, so it did not establish semantic equivalence; the recorded conflict should not be read as proof of incompatible license terms. These counts describe the controlled development corpus, not metadata completeness or dataset quality.
-
-M4 produced ten fingerprints, with sample data evaluated for seven. One sample operation failed (Beans, HTTP 502), and two Kaggle sample routes were unsupported under the access policy. Across evaluated samples, observed null-cell and duplicate-record rates were both zero, and two constant columns were detected. In the first 32 Rotten Tomatoes rows, the observed label was constant and the majority-label ratio was 1.0. This is a property of that bounded slice. It does not estimate label distribution or quality in the complete dataset.
-
-The component retrieval comparison is separated from those downstream studies because it estimates a different behavior. Its identical recall scores do not establish that BM25, dense retrieval, and RRF produce equivalent rankings, nor do they validate suitability. The dense backend's large latency range and whole-process memory cost also explain why it is treated as optional rather than as the default for the constrained path.
-
-In M7, R3 removed one observed Iris same-family pair: mean utility was 0.8536 and redundancy zero, compared with 0.8506 and one redundant pair for R1/R2. The historical M7 result recorded at commit \texttt{bff07673cc05c638d227d4dc297f6672c611c6cf} reports 25.88 MiB peak RSS and 13.66 ms wall-clock time. The M7 development corpus is separate from M8.
-
-The M7 aggregate attribute-diversity score was 0.5000 for R3 and 0.5278 for R1/R2, even though R3 removed the observed Iris family duplicate. On the Iris task, mean set utility changed from 0.8809 to 0.8928. This example therefore supports the narrow claim that the family rule removed that known duplicate in the development set; it does not show that the reported diversity statistic always increases or that M7 and M8 share the same corpus geometry.
-
-Taken together, M3--M7 test different interfaces in a development sequence; their outcomes are not a pooled performance estimate. M3 asks whether heterogeneous source statements can be retained with provenance and explicit resolution. M4 asks what can be observed through a permitted, bounded sample route. Its evaluated denominator excludes routes that were unsupported and preserves an operational failure, so the observed zero rates do not imply that every record was inspected. M5 tests consistency of candidate ordering with a related project rubric, whereas NDCG summarizes position-sensitive agreement; the two statistics answer different questions and neither substitutes for external suitability judgments.
-
-M6's pool simulation identifies a narrow circumstance in which the evidence-support signal can admit additional candidates, but it does not establish that the additional candidates are better downstream choices. M7 then isolates a family-aware selection behavior on a separate four-task development set. The Iris example demonstrates that an explicit duplicate-family rule and the aggregate attribute-distance statistic can move in different directions: one measures a specific exclusion condition, while the other averages broader lineage, schema, and source differences. These development observations motivate measuring each mechanism separately in M8, but they cannot be combined with M8 as if all milestones shared the same corpus, labels, or protocol.
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{../figures/pdf/fig08_human_pilot.pdf}
+\caption{Descriptive card-evaluation pilot ($N=3$; seven paired comparisons per participant): A is plain metadata and B is the evidence-backed card for the same case. Format means and paired mean differences are shown; whiskers give the minimum and maximum individual participant--comparison paired differences, not a range of participant means. These ranges are not confidence intervals or inferential uncertainty. Order was non-counterbalanced (five B-first, two A-first), one participant was an author, no significance tests were conducted, and repeated-exposure linkage is uncertain.}
+\label{fig:human-pilot}
+\end{figure*}
 
 \begin{table}[t]
-\caption{Supporting development-corpus results}
+\caption{Median paired difference (Format B minus Format A) in the descriptive pilot}
+\label{tab:pilot}
+\centering
+\footnotesize
+\begin{tabular}{lc}
+\toprule
+Dimension & B$-$A median\\
+\midrule
+Trust & +2\\
+Understanding & +3\\
+Actionability & +3\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+\subsection{Development-Corpus Results (M3--M7)}
+\label{sec:m3-m7}
+The development studies examine separate mechanisms on a ten-record corpus rather than a pooled performance estimate (Fig.~\ref{fig:m3-m7}, Table~\ref{tab:development}). M3 used a fixture/cache-backed corpus rather than a live catalog crawl. Its sole resolver-classified license conflict arises because Hugging Face metadata reports \texttt{MIT} while the Croissant field contains \texttt{https://opensource.org/licenses/MIT}; without URI normalization, the resolver flagged a conflict, which reflects a metadata representation mismatch rather than proof of incompatible legal terms.
+
+In M5, a code audit showed that historical nDCG preserved the shared corpus order without sorting candidates by predicted utility, and correlation coefficients broke ties by dataset identifier; corrected ranking metrics have not been computed, so M5's historical metrics are withheld from comparative claims. M6 was an exploratory pool simulation and did not feed M8. M4's zero null-cell and duplicate-record rates apply only to evaluated samples (including a 32-row Rotten Tomatoes slice with a constant observed label), while the failed Beans request and unsupported Kaggle routes remain explicit.
+
+M7 is separate from the frozen M8 benchmark. On the Iris task, R1/R2 selected UCI Iris, OpenML Iris, and UCI Wine ($k=3$; same-family redundancy 1), whereas R3 selected UCI Iris and UCI Wine ($k=2$; redundancy 0) and stopped without replacement once each family had one representative, raising Iris-task utility from 0.8809 to 0.8928 (+0.0119; four-task M7 aggregate 0.8506 to 0.8536, +0.0030). At commit \texttt{bff07673cc05c638d227d4dc297f6672c611c6cf}, M7 recorded 25.88 MiB peak RSS and 13.66 ms wall-clock time. Together, M3--M7 characterize individual subsystems on small development artifacts and are not pooled with M8.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{../figures/pdf/fig09_m3_m7.pdf}
+\caption{Development-corpus results from separate M3 and M7 studies. Panel (a) shows M3 observation and resolution state counts across ten records. Panel (b) compares M7 Iris-task selected-set utility, realized $k$, and same-family redundancy; the selected dataset identities are given in the surrounding text. The four-task M7 aggregate is separately reported in the footer; R3 stops at $k=2$ after selecting one representative from each eligible family, with no replacement. Neither panel is M8 benchmark data.}
+\label{fig:m3-m7}
+\end{figure*}
+
+\begin{table}[t]
+\caption{Supporting M4--M6 development-corpus results}
 \label{tab:development}
 \centering
 \footnotesize
 \begin{tabularx}{\columnwidth}{p{0.88in}X}
 \toprule
-Study and scope & Observed result and boundary\\
+Study and scope & Recorded observation and measurement limit\\
 \midrule
-M3; 10 records & 107 entries; 67/107 single-source claims (62.6\%); 90/106 resolutions unresolved; one conflict. Fixture/cache-backed composition, not completeness.\\
 M4; 10 records & Seven samples evaluated; one HTTP 502 failure and two unsupported Kaggle routes; zero observed null/duplicate rates among evaluated samples. Sample-scoped.\\
-M5; 4 tasks, 10 records & Spearman $\rho$: A/B 0.9576, C 0.9667; NDCG@3/@5/@10 unchanged at 0.5421/0.6094/0.6766; 90/120 gated. Project rubric, not external truth.\\
+M5; 4 tasks, 10 records, 3 configurations & Project-authored rubric; historical ranking metrics withheld from comparative interpretation owing to corpus-order nDCG and identifier-based correlation tie handling.\\
 M6; 4 queries & Two additions for tabular wine; mean utility 0.5476 to 0.6857; none for other queries and no strict hidden gem. Exploratory simulation.\\
-M7; 4 tasks & R3 utility 0.8536, redundancy 0; R1/R2 utility 0.8506, one redundant pair. One Iris mirror; historical resource artifact is separate.\\
 \bottomrule
 \end{tabularx}
+\par\smallskip
+\footnotesize M5 metric values remain in the frozen artifact. Its nDCG used the same input order for each configuration; correlation used identifier-tiebroken strict ranks. No corrected comparative metrics are reported.
 \end{table}
-\FloatBarrier
-\subsection{Exploratory card pilot}
-Across three participants and seven comparisons each, Format B's descriptive paired mean ratings exceeded Format A for trust, understanding, and actionability. Table~\ref{tab:pilot} reports the format means and paired differences on five-point scales. The realized order was five B-first and two A-first comparisons; order was not counterbalanced, one participant was a project author, and repeat-exposure linkage was uncertain for two participants. Repeat exposures are exploratory. No inferential test was performed. These results describe ratings under these conditions, not general practitioner preference, recommendation correctness, or downstream benefit.
-
-The primary comparison contains 21 participant--comparison ratings per format (42 card evaluations and 126 Likert values). The additional 84 repeat-exposure rows are not treated as independent primary observations because their linkage is uncertain for two participants. The descriptive paired differences in Table~\ref{tab:pilot} are not significance tests and do not identify whether order or exposure contributed to the observed pattern.
-
-\begin{table}[H]
-\caption{Human pilot ratings and paired differences (descriptive)}
-\label{tab:pilot}
-\centering
-\footnotesize
-\begin{tabular}{lcccc}
-\toprule
-Dimension & A mean & B mean & B$-$A mean & B$-$A median\\
-\midrule
-Trust & 1.9524 & 3.7619 & +1.8095 & +2\\
-Understanding & 1.6190 & 4.8095 & +3.1905 & +3\\
-Actionability & 1.3333 & 4.3333 & +3.0000 & +3\\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\section{Threats to Validity}
+\section{Discussion and Threats to Validity}
 \subsection{Construct and rubric validity}
-Task utility and the five score dimensions are hand-specified heuristics. M5 and M8 reference labels were authored within the project; the M8 labels were recorded before evaluation without access to its scores, but they are neither independent ground truth nor calibrated probabilities. M5's rubric shares compatibility concepts with the estimator, and the M8 Brier and five-bin ECE diagnostics therefore measure agreement with related project labels rather than calibration. The M2 relevance pairs were manually derived from source descriptions. None of these constructs directly measures whether a dataset improves a downstream model.
+Task utility and the five scoring dimensions are fixed project-authored heuristics rather than learned models or calibrated probabilities. M5 and M8 reference labels were authored within the project (M8 labels before evaluation and without access to its scores), and M2 relevance pairs were derived from source descriptions. Because M5's rubric shares compatibility concepts with the estimator, M8's Brier (0.259314) and five-bin ECE (0.428503) diagnostics measure agreement with related project labels rather than probabilistic calibration, and no benchmark directly measures downstream model improvement.
 
 \subsection{Internal validity}
-The cumulative ablation changes a defined sequence of system components on the same fixed corpus, which supports attribution within that implementation and protocol. It does not isolate all interactions among components, and the finite diversity sweep tests only eight weights. M8 family exclusion was not exercised by a qualifying R1 same-family pair, so its registered H1 outcome is N/A. Robustness results come from injected fixtures and simulated endpoint failures. The one-pass M2 measurements have no warm-up or repeated timing and use shared-process peak memory; they cannot isolate per-backend memory or stable latency.
+The nine-rung ablation applies cumulative changes to a fixed corpus and cannot isolate individual component effects, while the diversity sweep tests only eight finite weights. No R1 set met H1's same-family trigger (leaving H1 N/A), though the separate Iris rung-7/rung-8 contrast exercised family exclusion. Configured positive/risk weight perturbations in \texttt{sensitivity.py} did not propagate to R2/R3 scoring, so their unchanged outputs provide no evidence of weight robustness. Robustness trials reflect injected fixtures and simulated endpoint failures, and M2's one-pass, uncounterbalanced timings with shared-process memory cannot isolate per-backend memory or steady-state latency.
 
 \subsection{External validity}
-M2 uses four queries and five manually derived relevance pairs; M3--M7 use small development corpora, and M8 uses 24 records and eight fixed tasks. These samples do not represent the breadth, metadata quality, access patterns, or task distribution of a large live catalog. M8 uses a frozen candidate pool, so its ablations measure ranking and set selection conditional on that pool, not retrieval recall or live discovery. Fingerprints are bounded to at most 32 records and 64 MiB per dataset; observed null, duplicate, schema, and label properties apply only to sampled content.
+M2 (four queries, five pairs), M3--M7 (ten development records), and M8 (24 records, eight fixed tasks) do not represent the scale, metadata heterogeneity, or access patterns of a live catalog. Conditioning M8 on a frozen 24-record pool measures ranking and set selection without testing live retrieval recall, and bounded 32-record / 64 MiB fingerprints apply strictly to sampled slices.
 
 \subsection{Human-pilot validity}
-The pilot has three participants and seven primary comparisons, with a realized five B-first/two A-first order split rather than counterbalanced order. One participant was a project author, and repeat-exposure linkage is uncertain for two participants. Ratings and paired differences are descriptive; exposure, order, and participant effects cannot be separated, and the pilot does not independently validate recommendation correctness or establish user preference beyond these observations.
+All three pilot participants followed the same five B-first / two A-first schedule, preventing counterbalancing. The understanding prompt asks directly about explanations present in Format B and omitted from Format A, one participant was a project author, and repeat-exposure linkage is uncertain for P1 and P3. Order, exposure, and participant effects cannot be separated, and no statistical significance is claimed.
 
-\subsection{Resource and reproducibility validity}
-The measured M8 offline path used 33.11 MiB peak RSS and 327.49 ms wall time with verified zero egress; these values apply to that frozen execution path. Optional dense MiniLM retrieval is a separate path and exceeded the 128 MiB design ceiling in the shared-process M2 measurement. M2's process memory cannot be attributed to BM25 alone. M7 resource values refer to the historical result recorded at commit \texttt{bff07673cc05c638d227d4dc297f6672c611c6cf}. Reproduction depends on the recorded code, environment, fixed artifacts, and historical M7 result; the measurements do not establish portability across machines.
+\subsection{Interpretation and inconclusive results}
+Within the M8 benchmark, compatibility gating produced the largest utility shift (+0.377600 cumulative from RRF), soft ranking preserved the R1 macro mean (0.858825), and diversity weighting altered selected sets with a small utility trade-off at higher weights (Iris, Titanic, and wine declined at $\lambda_{\mathrm{div}}=0.40$ while five tasks were unchanged). The contribution is an auditable integration of explicit evidence states, hard compatibility gates before soft ranking, and traceable selection, without claiming learned ranking or formal optimization guarantees.
 
-\section{Discussion}
-The observed pattern is a systems result: compatibility gates produced the largest change in the M8 cumulative utility ladder; soft ranking left mean utility unchanged after R1, while diversity weighting changed some selected memberships and increased the set-diversity statistic with a small utility trade-off at higher tested weights. The task-level records show why the aggregate plateau should not be read as ranking invariance: at the highest tested weight, utility declined for Iris, Titanic, and wine, while the other five task utilities were unchanged. The absence of qualifying mirror-family pairs makes no claim about how often family exclusion would help in a broader catalog. The contribution is the integration of explicit evidence semantics, hard constraints before soft ranking, and bounded, traceable selection; no learned ranking or formal optimization guarantee is claimed.
+\section{Reproducibility and Availability}
+The M8 evaluation-harness interval was 327.49 ms and process-lifetime peak RSS was 33.11 MiB. In \texttt{resources.py}, \texttt{zero\_egress\_verified} is a nullable boolean (\texttt{bool | None}) paired with \texttt{network\_telemetry}; in-repository consumers (\texttt{harness.py}, \texttt{test\_m8\_evaluation.py}, and frozen \texttt{m8\_summary.json}) handle this schema, whereas compatibility with external strict-boolean consumers is unverified, and whole-run egress isolation was not monitored. The M8 test encoder uses Python's built-in \texttt{hash(token) \% 64} without a recorded historical \texttt{PYTHONHASHSEED}, and M2 requested a mutable Hugging Face revision, so recorded artifacts can be inspected without establishing exact fresh-process numerical replay.
 
-\section{Conclusion}
-In answer to the research question, the implemented integration combines source-attributed evidence states, bounded observations, hard compatibility constraints, heuristic task utility, and traceable set selection under a measured resource envelope. On the tested M8 corpus, the offline path ran within that envelope; hard gating produced the largest mean-utility increase, and mean utility then stayed flat from utility-only ranking through the full system. Increasing the diversity weight changed set composition and raised measured diversity with an approximately 0.0089 utility decrease. A three-participant pilot showed higher descriptive ratings for evidence-augmented cards under the tested conditions. These results establish bounded feasibility and observed behavior of this implementation, not independent recommendation-quality validation, general user benefit, or downstream model gains.
+The public repository at \url{https://github.com/prathamkashyap/evidence-driven-dataset-intelligence/tree/cb829a97d5f65f9389c0d6599765942a43f2ddbe} records the M8 manifest at \path{data/benchmarks/m8_benchmark_manifest.json}, summary at \path{experiments/m8/results/m8_summary.json}, utility estimates at \path{experiments/m8/utility/benchmark_utility_estimates.jsonl} and fingerprints at \path{experiments/m8/fingerprints/benchmark_fingerprints.jsonl}, and runner at \path{scripts/run_m8_benchmark.py}. M2 and M5 results are \path{experiments/m2/results/benchmark.json} and \path{experiments/m5/results/baseline_ablation.json}; their runners are \path{scripts/run_m2_benchmark.py} and \path{scripts/run_m5_utility.py}. The public pilot protocol, recorded results and aggregate account are \path{data/benchmarks/m8_human_eval_protocol.md}, \path{experiments/m8/human_eval/m8_human_eval_results.json} and \path{docs/M8_RESEARCH_FINDINGS.md}; local-only derived pilot summaries and restricted responses are excluded from a public clone. No Phase II data collection or evaluation is claimed.
+
+\section{Conclusion and Future Work}
+This work integrates source-attributed evidence states, bounded sample inspection, three hard compatibility gates, fixed-heuristic task utility, and family-aware greedy set selection into an auditable local-first pipeline. On the frozen 24-record, eight-task M8 benchmark, cumulative hard gating raised macro heuristic utility from 0.441350 to 0.818950, and utility-only R1 reached 0.858825 (retained by R2, farthest-first, and R3 despite task-level set differences). The shared M2 retrieval process exceeded the 128 MiB memory ceiling (453.22 MiB), whereas the offline M8 harness recorded 33.11 MiB peak RSS and 327.49 ms without whole-run egress telemetry. Because these results rely on fixed corpora, project-authored heuristics, and a descriptive $N=3$ pilot, they do not establish general catalog performance, practitioner preference, or downstream model gains.
 
 Future work includes independent suitability judgments, larger and varied corpora, downstream-task evaluation, replicated counterbalanced user studies, and a separately protocolized evaluation using DataFinder's 392 expert-annotated queries~\cite{viswanathan2023datafinder}. None of those evaluations is claimed here.
 
 \section*{Acknowledgment}
 The authors thank Dr. Pradeep Kumar Mishra, Senior Assistant Professor (Gr-2), School of Computing Science and Artificial Intelligence (SCAI), VIT Bhopal University, for his supervision and guidance. His ORCID record is available at \href{https://orcid.org/0000-0002-2549-1200}{0000-0002-2549-1200}.
 
+\textbf{AI-Use Disclosure.} Generative AI tools (including Codex and Gemini) were used as assistive tools during selected stages of software development support, code and repository review, research documentation, and manuscript preparation. AI-generated suggestions were treated as advisory material rather than experimental evidence. The student authors retain responsibility for the accuracy, attribution, interpretation, and final approval of the manuscript.
+
 \bibliographystyle{IEEEtran}
 \interlinepenalty=10000
 \clubpenalty=10000
 \widowpenalty=10000
-\IEEEtriggeratref{7}
+\IEEEtriggeratref{27}
 \bibliography{references}
 \end{document}
