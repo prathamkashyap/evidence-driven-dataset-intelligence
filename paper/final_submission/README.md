@@ -33,4 +33,4 @@ The manuscript's M2, M8, and human-pilot values cite the recorded artifacts and 
 
 ## Author metadata
 
-All six authors approved the final manuscript. The author names and order follow the project-approved roster; the displayed email addresses follow the supplied registration-number convention. Mailbox reachability was not independently tested. The manuscript acknowledges Dr. Pradeep Kumar Mishra as supervisor and does not list him as a co-author; this README makes no independent contribution or authorship determination.
+All six authors approved the earlier 10-page submission (`60d24f595c07af945ffae21f0619f27f52e16d52`); the Stage B3 15-page revision and publication were authorized via coordinator-reported unanimous package/revision consent. The author names and order follow the project-approved roster; the displayed email addresses follow the supplied registration-number convention. Mailbox reachability was not independently tested. The manuscript acknowledges Dr. Pradeep Kumar Mishra as supervisor and does not list him as a co-author; this README makes no independent contribution or authorship determination.
