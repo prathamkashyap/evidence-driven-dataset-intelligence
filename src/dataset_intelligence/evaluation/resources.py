@@ -20,16 +20,45 @@ def build_reproducibility_record(
     config: dict[str, Any],
     wall_clock_ms: float,
     peak_rss_bytes: int,
+    *,
+    whole_run_telemetry_available: bool = False,
+    whole_run_zero_egress_observed: bool | None = None,
 ) -> dict[str, Any]:
     """Capture full execution context and environment metadata."""
     m0_limits = config.get("limits_from_m0", {})
     ceiling_bytes = m0_limits.get("process_memory_ceiling_bytes", 134217728)
+    configured_policy = config.get("network_egress", "forbidden")
+
+    if not whole_run_telemetry_available and whole_run_zero_egress_observed is not None:
+        raise ValueError(
+            "whole_run_zero_egress_observed cannot be set when whole_run_telemetry_available is False"
+        )
+
+    if not whole_run_telemetry_available:
+        zero_egress_verified: bool | None = None
+        telemetry_status = "telemetry_unavailable"
+    elif whole_run_zero_egress_observed is None:
+        zero_egress_verified = None
+        telemetry_status = "telemetry_available_no_outcome"
+    elif whole_run_zero_egress_observed is True:
+        zero_egress_verified = True
+        telemetry_status = "verified_zero_egress"
+    else:
+        zero_egress_verified = False
+        telemetry_status = "egress_observed"
 
     return {
         "evaluation_id": config.get("evaluation_id", "m8-frozen-offline-evaluation-v1"),
         "observed_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        "network_egress": config.get("network_egress", "forbidden"),
-        "zero_egress_verified": True,
+        "network_egress": configured_policy,
+        "zero_egress_verified": zero_egress_verified,
+        "network_telemetry": {
+            "configured_policy": configured_policy,
+            "whole_run_telemetry_available": bool(whole_run_telemetry_available),
+            "zero_egress_status": telemetry_status,
+            "socket_test_scope": "harness_construction_and_input_loading_only",
+            "socket_test_covers_whole_run": False,
+        },
         "frozen_commits": {
             "m7_implementation_freeze": config.get("frozen_m0_m7_commit", "7d6172813e78afd15488ea8995b7365be66e215c"),
             "m8_protocol_freeze": config.get("protocol_commit", "3df1bae455c36e81d266b7c45edfc5465763d281"),
